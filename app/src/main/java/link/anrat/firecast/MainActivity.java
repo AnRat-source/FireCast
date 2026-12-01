@@ -14,7 +14,7 @@ import java.lang.reflect.Method;
 
 public class MainActivity extends Activity {
     WifiP2pManager manager; WifiP2pManager.Channel channel;
-    TextView status; EditText ip; SurfaceView screen; LinearLayout controls;
+    TextView status; EditText ip; SurfaceView screen; LinearLayout controls; FrameLayout root; int videoWidth=16, videoHeight=9;
     volatile Sink sink; boolean registered; boolean connected; boolean surfaceReady;
     final Handler handler=new Handler();
     boolean auto=true, owner=false, lookupPending=false;
@@ -55,11 +55,13 @@ public class MainActivity extends Activity {
     }};
     @Override public void onCreate(Bundle b){super.onCreate(b);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        FrameLayout root=new FrameLayout(this); root.setBackgroundColor(Color.BLACK);
-        screen=new SurfaceView(this);root.addView(screen,new FrameLayout.LayoutParams(-1,-1));
+        root=new FrameLayout(this); root.setBackgroundColor(Color.BLACK);
+        screen=new SurfaceView(this);root.addView(screen,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
+        root.addOnLayoutChangeListener((v,l,t,r,bottom,ol,ot,oright,ob)->fitVideo());
+        setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC);
         screen.getHolder().addCallback(new SurfaceHolder.Callback(){public void surfaceCreated(SurfaceHolder h){surfaceReady=true;if(auto && connected && !owner && !ownerIp.isEmpty())startHost(ownerIp);}public void surfaceChanged(SurfaceHolder h,int f,int w,int z){}public void surfaceDestroyed(SurfaceHolder h){surfaceReady=false;stop();}});
         controls=new LinearLayout(this);controls.setOrientation(1);controls.setPadding(16,12,16,12);controls.setBackgroundColor(0xf51b1823);
-        TextView title=new TextView(this);title.setText("FireCast 0.2 / experimental");title.setTextColor(accent);title.setTextSize(20);controls.addView(title);
+        TextView title=new TextView(this);title.setText("FireCast 0.3 / experimental");title.setTextColor(accent);title.setTextSize(20);controls.addView(title);
         status=new TextView(this);status.setTextColor(Color.WHITE);status.setText("Ready. Advertise the tablet, then open Wireless DeX on the phone.");controls.addView(status);
         ip=new EditText(this);ip.setSingleLine(true);ip.setTextColor(Color.WHITE);ip.setHintTextColor(0xffa9a4b3);ip.setHint("Source IP (manual fallback)");controls.addView(ip);
         LinearLayout buttons=new LinearLayout(this); controls.addView(buttons);
@@ -111,7 +113,15 @@ public class MainActivity extends Activity {
     void startHost(String host){
         if(!surfaceReady || (sink!=null && !sink.closed))return;
         stopSink();note("Connecting to DeX at "+host+"...");
-        sink=new Sink(host,screen.getHolder().getSurface(),this::note,()->runOnUiThread(()->controls.setVisibility(View.GONE)));sink.start();
+        sink=new Sink(host,screen.getHolder().getSurface(),this::note,()->runOnUiThread(()->controls.setVisibility(View.GONE)),(w,h)->runOnUiThread(()->{videoWidth=w;videoHeight=h;fitVideo();}));sink.start();
+    }
+    void fitVideo(){
+        if(root==null || screen==null || root.getWidth()==0 || root.getHeight()==0)return;
+        int w=root.getWidth(), h=root.getHeight();
+        int fw=Math.min(w,Math.max(1,Math.round(h*(float)videoWidth/videoHeight)));
+        int fh=Math.min(h,Math.max(1,Math.round(w*(float)videoHeight/videoWidth)));
+        FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)screen.getLayoutParams();
+        if(lp.width!=fw || lp.height!=fh){lp.width=fw;lp.height=fh;lp.gravity=Gravity.CENTER;screen.setLayoutParams(lp);}
     }
     void stopSink(){Sink old=sink;sink=null;if(old!=null)old.close();if(controls!=null)controls.setVisibility(View.VISIBLE);}
     void stop(){auto=false;cancelPoll();stopSink();}
