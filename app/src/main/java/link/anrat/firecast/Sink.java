@@ -18,7 +18,13 @@ final class Sink extends Thread {
     public void close(){closed=true;try{if(tcp!=null)tcp.close();}catch(Exception e){}if(udp!=null)udp.close();if(rtcp!=null)rtcp.close();}
     @Override public void run(){try{
         udp=new DatagramSocket(19000);rtcp=new DatagramSocket(19001);udp.setReceiveBufferSize(512*1024);udp.setSoTimeout(1000);
-        tcp=new Socket();tcp.connect(new InetSocketAddress(host,7236),8000);tcp.setSoTimeout(30000);out=tcp.getOutputStream();in=new BufferedInputStream(tcp.getInputStream());
+        long deadline=System.nanoTime()+15000000000L;
+        while(!closed){
+            tcp=new Socket();
+            try{tcp.connect(new InetSocketAddress(host,7236),1200);break;}
+            catch(IOException e){try{tcp.close();}catch(IOException ignored){}if(closed)return;if(System.nanoTime()>=deadline)throw e;Thread.sleep(300);}
+        }
+        if(closed)return;tcp.setSoTimeout(30000);out=tcp.getOutputStream();in=new BufferedInputStream(tcp.getInputStream());
         log.set("RTSP connected; negotiating video...");video=new Thread(()->receive());video.start();
         while(!closed){String first=line();if(first==null)break;if(first.isEmpty())continue;
             Map<String,String> headers=new HashMap<>();String x;while((x=line())!=null&&!x.isEmpty()){int i=x.indexOf(':');if(i>0)headers.put(x.substring(0,i).toLowerCase(Locale.US),x.substring(i+1).trim());}
