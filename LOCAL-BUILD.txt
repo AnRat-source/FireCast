@@ -1,0 +1,4 @@
+Windows local build: use JDK 17, Gradle 8.7, SDK 35 and Build Tools 34.0.0. From project root: gradle :app:assembleDebug
+Output: app/build/outputs/apk/debug/app-debug.apk
+If a Gradle wrapper exists in your existing checkout, you can use .\gradlew.bat :app:assembleDebug instead.
+The full Android build has not been tested. A different debug signing key may require uninstalling the old APK first.

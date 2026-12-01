@@ -1,11 +1,11 @@
-# FireCast 0.1 (experimental)
-Ad-free native Java prototype for a Fire 7 (2017) / Fire OS 5. No advertising SDK, analytics, account, or external libraries. Android 5.0+ (API 21); targets API 22. Landscape interface with a dark lavender theme.
+# FireCast 0.4 experimental
+Ad-free Java Miracast receiver for Android 5.0+ / Fire OS 5. Includes the v0.3 video aspect and LPCM stereo playback changes and v0.2 automatic Wi-Fi Direct peer lookup.
 
-## Build
-This is **source code**, not a compiled APK. The Android SDK was unavailable in the creation environment, so it has not been compiled or tested. Upload the contents of this folder (including `.github`) to your GitHub repository. The included workflow runs automatically on push, or manually from Actions > Build FireCast APK > Run workflow. If it succeeds, download the FireCast-debug artifact and extract app-debug.apk. Alternatively use Android Studio with JDK 17 / Gradle 8.7 / SDK 35, or run `gradle :app:assembleDebug` with those installed. Debug signing is for testing only.
+## Build on Windows
+Install Android SDK 35, Build Tools 34.0.0, JDK 17 and Gradle 8.7. Open in Android Studio or run `gradle :app:assembleDebug` from the project root. APK: `app/build/outputs/apk/debug/app-debug.apk`. To overlay an existing checkout, preserve its local configuration and Gradle wrapper/workflow if present.
 
-## Try
-Enable Wi-Fi. Open FireCast, select Advertise, then Wireless DeX on the Samsung device. The receiver attempts to publish Wi-Fi Display sink metadata using the legacy hidden API and starts peer discovery. If Fire OS refuses it, standard apps may not be able to advertise at all. Manual IP mode is for a source that has already opened a WFD RTSP server on port 7236; it does not cause a Samsung phone to start DeX. If the phone owns the Wi-Fi Direct group, the app attempts to connect automatically. When Fire owns the group, the source address must be entered manually.
+## Touch controls
+Advertise, then select FireCast from Wireless DeX. FireCast offers generic UIBC single touch / mouse input, and connects only to the current source at the port selected by that source. When the source accepts and enables UIBC, tap or drag the visible video. Coordinates are scaled to the decoded video resolution. Press the tablet's Back button to show the FireCast controls. If input is unavailable, video continues and tapping the video opens controls as before.
 
-## Limits
-Experimental implementation: RTSP negotiation, RTP/UDP MPEG-TS, PAT/PMT and H.264 PES decoding to MediaCodec. Advertises baseline 640x480p60 only as an initial compatibility experiment; does not guarantee DeX will accept that mode. No audio playback (advertises LPCM but discards it), HDCP, touch forwarding, jitter/reordering, RTCP feedback, or robust multi-packet PSI / arbitrary access-unit assembly. The video path assumes one H.264 access unit per PES. Android 5 device decoders and Wi-Fi drivers may reject this approach. The code does not bypass restricted OS permissions. No claims of verified interoperability. Build and hardware test are required.
+## Limitations
+The pure Java UIBC packet encoding was tested locally; the full Android application was not compiled or tested on hardware. Samsung must accept generic UIBC; some versions may support only another input mode or no input at all. Single-pointer gestures only, no keyboard or HIDC. Existing experimental video/audio limitations still apply (no precise A/V synchronization, HDCP or robust transport reordering). No additional permissions, rooting, or companion app required by the added UIBC code.

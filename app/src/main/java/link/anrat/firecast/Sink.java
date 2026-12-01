@@ -15,9 +15,10 @@ final class Sink extends Thread {
     final VideoSize size;
     final String host;final Surface surface;final Log log;final Runnable playing;
     volatile boolean closed;volatile Socket tcp;volatile DatagramSocket udp,rtcp;volatile Thread video;
+    final Uibc input; int uibcSeq=-1; boolean sourceOff=false;
     int seq=1;String session="",url;int setupSeq=-1,playSeq=-1;OutputStream out;InputStream in;
-    Sink(String h,Surface s,Log l,Runnable p,VideoSize v){host=h;surface=s;log=l;playing=p;size=v;url="rtsp://"+h+"/wfd1.0/streamid=0";}
-    public void close(){closed=true;try{if(tcp!=null)tcp.close();}catch(Exception e){}if(udp!=null)udp.close();if(rtcp!=null)rtcp.close();}
+    Sink(String h,Surface s,Log l,Runnable p,VideoSize v){host=h;surface=s;log=l;playing=p;size=v;input=new Uibc(h,l::set);url="rtsp://"+h+"/wfd1.0/streamid=0";}
+    public void close(){closed=true;input.close();try{if(tcp!=null)tcp.close();}catch(Exception e){}if(udp!=null)udp.close();if(rtcp!=null)rtcp.close();}
     @Override public void run(){try{
         udp=new DatagramSocket(19000);rtcp=new DatagramSocket(19001);udp.setReceiveBufferSize(512*1024);udp.setSoTimeout(1000);
         long deadline=System.nanoTime()+15000000000L;
@@ -32,19 +33,22 @@ final class Sink extends Thread {
             Map<String,String> headers=new HashMap<>();String x;while((x=line())!=null&&!x.isEmpty()){int i=x.indexOf(':');if(i>0)headers.put(x.substring(0,i).toLowerCase(Locale.US),x.substring(i+1).trim());}
             int length=Integer.parseInt(get(headers,"content-length","0"));if(length<0||length>65536)throw new IOException("Invalid RTSP body length");byte[] b=new byte[length];for(int i=0;i<length;){int n=in.read(b,i,length-i);if(n<0)throw new EOFException();i+=n;}
             String body=new String(b,StandardCharsets.US_ASCII);String cseq=get(headers,"cseq","0");
-            if(first.startsWith("RTSP/")){if(!first.startsWith("RTSP/1.0 200"))throw new IOException(first);int n=Integer.parseInt(cseq);
+            if(first.startsWith("RTSP/")){int n=Integer.parseInt(cseq);if(n==uibcSeq){if(first.startsWith("RTSP/1.0 200")){if(!sourceOff)input.enable();}else log.set("DeX declined touch input; video still works");continue;}if(!first.startsWith("RTSP/1.0 200"))throw new IOException(first);
                 if(n==setupSeq){session=get(headers,"session","").split(";")[0];if(session.isEmpty())throw new IOException("Missing RTSP session");playSeq=request("PLAY",url,"Session: "+session+"\r\n");}
-                else if(n==playSeq){log.set("Streaming; waiting for audio packets");playing.run();}continue;}
+                else if(n==playSeq){log.set("Streaming; waiting for audio packets");playing.run();if(input.hasEndpoint() && !input.isEnabled() && !sourceOff)uibcSeq=requestBody("SET_PARAMETER",url,"Session: "+session+"\r\n","wfd_uibc_setting: enable\r\n");}continue;}
             String method=first.split(" ")[0];
             if(method.equals("OPTIONS")){reply(cseq,"Public: org.wfa.wfd1.0, GET_PARAMETER, SET_PARAMETER\r\n","");request("OPTIONS","*","Require: org.wfa.wfd1.0\r\n");}
             else if(method.equals("GET_PARAMETER")){StringBuilder caps=new StringBuilder();for(String key:body.split("\r?\n")){String k=key.trim();switch(k){
                 case "wfd_video_formats":caps.append(k+": 28 00 01 01 00000021 00000000 00000000 00 0000 0000 00 none none\r\n");break;
                 case "wfd_audio_codecs":caps.append(k+": LPCM 00000002 00\r\n");break;
                 case "wfd_client_rtp_ports":caps.append(k+": RTP/AVP/UDP;unicast 19000 0 mode=play\r\n");break;
-                case "wfd_content_protection":case "wfd_uibc_capability":case "wfd_display_edid":case "wfd_coupled_sink":case "wfd_3d_video_formats":case "wfd_connector_type":if(!k.isEmpty())caps.append(k+": none\r\n");break;
+                case "wfd_uibc_capability":caps.append(k+": input_category_list=GENERIC;generic_cap_list=Mouse, SingleTouch;hidc_cap_list=none;port=none\r\n");break;
+                case "wfd_content_protection":case "wfd_display_edid":case "wfd_coupled_sink":case "wfd_3d_video_formats":case "wfd_connector_type":if(!k.isEmpty())caps.append(k+": none\r\n");break;
                 default:break;
             }}reply(cseq,"",caps.toString());}
-            else if(method.equals("SET_PARAMETER")){reply(cseq,"","");for(String p:body.split("\r?\n")){if(p.startsWith("wfd_presentation_URL:")){String u=p.substring(p.indexOf(':')+1).trim().split(" ")[0];if(u.startsWith("rtsp://"))url=u;}
+            else if(method.equals("SET_PARAMETER")){reply(cseq,"","");for(String p:body.split("\r?\n")){if(p.startsWith("wfd_uibc_capability:"))input.configure(p.substring(p.indexOf(':')+1).trim());
+                if(p.startsWith("wfd_uibc_setting:")){String setting=p.substring(p.indexOf(':')+1).trim();if("enable".equalsIgnoreCase(setting)){sourceOff=false;input.enable();}else if("disable".equalsIgnoreCase(setting)){sourceOff=true;input.disable();}}
+                if(p.startsWith("wfd_presentation_URL:")){String u=p.substring(p.indexOf(':')+1).trim().split(" ")[0];if(u.startsWith("rtsp://"))url=u;}
                 if(p.contains("wfd_trigger_method: SETUP"))setupSeq=request("SETUP",url,"Transport: RTP/AVP/UDP;unicast;client_port=19000-19001\r\n");
                 if(p.contains("wfd_trigger_method: TEARDOWN")){request("TEARDOWN",url,"Session: "+session+"\r\n");close();}
                 if(p.contains("wfd_trigger_method: PAUSE"))request("PAUSE",url,"Session: "+session+"\r\n");
@@ -57,6 +61,7 @@ final class Sink extends Thread {
     void send(String text)throws IOException{out.write(text.getBytes(StandardCharsets.US_ASCII));out.flush();}
     void reply(String c,String h,String b)throws IOException{send("RTSP/1.0 200 OK\r\nCSeq: "+c+"\r\n"+h+(b.isEmpty()?"":"Content-Type: text/parameters\r\nContent-Length: "+b.length()+"\r\n")+"\r\n"+b);}
     int request(String m,String u,String h)throws IOException{int n=seq++;send(m+" "+u+" RTSP/1.0\r\nCSeq: "+n+"\r\n"+h+"\r\n");return n;}
+    int requestBody(String m,String u,String h,String b)throws IOException{int n=seq++;send(m+" "+u+" RTSP/1.0\r\nCSeq: "+n+"\r\n"+h+"Content-Type: text/parameters\r\nContent-Length: "+b.length()+"\r\n\r\n"+b);return n;}
     void receive(){TsDecoder d=null;try{d=new TsDecoder(surface,size,log);byte[] buf=new byte[65536];DatagramPacket p=new DatagramPacket(buf,buf.length);
         while(!closed){try{p.setLength(buf.length);udp.receive(p);}catch(SocketTimeoutException e){continue;}
             int n=p.getLength();if(n<12||(buf[0]&0xc0)!=0x80)continue;int off=12+(buf[0]&15)*4;if((buf[0]&16)!=0){if(off+4>n)continue;off+=4+4*((buf[off+2]&255)*256+(buf[off+3]&255));}if(off>n)continue;int end=n;if((buf[0]&32)!=0)end-=buf[n-1]&255;

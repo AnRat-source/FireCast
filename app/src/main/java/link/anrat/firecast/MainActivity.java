@@ -14,7 +14,7 @@ import java.lang.reflect.Method;
 
 public class MainActivity extends Activity {
     WifiP2pManager manager; WifiP2pManager.Channel channel;
-    TextView status; EditText ip; SurfaceView screen; LinearLayout controls; FrameLayout root; int videoWidth=16, videoHeight=9;
+    TextView status; EditText ip; SurfaceView screen; LinearLayout controls; FrameLayout root; int videoWidth=16, videoHeight=9; int touchWidth=1280,touchHeight=720; boolean touching=false; int lastX,lastY; long lastMove;
     volatile Sink sink; boolean registered; boolean connected; boolean surfaceReady;
     final Handler handler=new Handler();
     boolean auto=true, owner=false, lookupPending=false;
@@ -61,13 +61,13 @@ public class MainActivity extends Activity {
         setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC);
         screen.getHolder().addCallback(new SurfaceHolder.Callback(){public void surfaceCreated(SurfaceHolder h){surfaceReady=true;if(auto && connected && !owner && !ownerIp.isEmpty())startHost(ownerIp);}public void surfaceChanged(SurfaceHolder h,int f,int w,int z){}public void surfaceDestroyed(SurfaceHolder h){surfaceReady=false;stop();}});
         controls=new LinearLayout(this);controls.setOrientation(1);controls.setPadding(16,12,16,12);controls.setBackgroundColor(0xf51b1823);
-        TextView title=new TextView(this);title.setText("FireCast 0.3 / experimental");title.setTextColor(accent);title.setTextSize(20);controls.addView(title);
+        TextView title=new TextView(this);title.setText("FireCast 0.4 / experimental");title.setTextColor(accent);title.setTextSize(20);controls.addView(title);
         status=new TextView(this);status.setTextColor(Color.WHITE);status.setText("Ready. Advertise the tablet, then open Wireless DeX on the phone.");controls.addView(status);
         ip=new EditText(this);ip.setSingleLine(true);ip.setTextColor(Color.WHITE);ip.setHintTextColor(0xffa9a4b3);ip.setHint("Source IP (manual fallback)");controls.addView(ip);
         LinearLayout buttons=new LinearLayout(this); controls.addView(buttons);
         button(buttons,"Advertise",v->advertise());button(buttons,"Connect",v->start());button(buttons,"Stop",v->stop());button(buttons,"Hide",v->controls.setVisibility(View.GONE));
         FrameLayout.LayoutParams cp=new FrameLayout.LayoutParams(-1,-2,Gravity.TOP);root.addView(controls,cp);
-        screen.setOnClickListener(v->controls.setVisibility(View.VISIBLE));controls.setFocusableInTouchMode(true);setContentView(root);controls.requestFocus();getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        screen.setOnTouchListener((v,e)->handleTouch(e));controls.setFocusableInTouchMode(true);setContentView(root);controls.requestFocus();getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         manager=(WifiP2pManager)getSystemService(WIFI_P2P_SERVICE);
         if(manager!=null)channel=manager.initialize(this,getMainLooper(),()->note("Wi-Fi Direct channel lost; reopen FireCast."));
         if(channel==null)note("This Fire OS build does not expose Wi-Fi Direct.");
@@ -113,8 +113,27 @@ public class MainActivity extends Activity {
     void startHost(String host){
         if(!surfaceReady || (sink!=null && !sink.closed))return;
         stopSink();note("Connecting to DeX at "+host+"...");
-        sink=new Sink(host,screen.getHolder().getSurface(),this::note,()->runOnUiThread(()->controls.setVisibility(View.GONE)),(w,h)->runOnUiThread(()->{videoWidth=w;videoHeight=h;fitVideo();}));sink.start();
+        sink=new Sink(host,screen.getHolder().getSurface(),this::note,()->runOnUiThread(()->controls.setVisibility(View.GONE)),(w,h)->runOnUiThread(()->{videoWidth=w;videoHeight=h;touchWidth=w;touchHeight=h;fitVideo();}));sink.start();
     }
+    boolean handleTouch(MotionEvent e){
+        Sink current=sink; int action=e.getActionMasked();
+        if(current==null || !current.input.isReady()){
+            touching=false;
+            if(action==MotionEvent.ACTION_UP)controls.setVisibility(View.VISIBLE);
+            return true;
+        }
+        // Only forward direct touches on the fitted video surface, not black bars or controls.
+        if(action==MotionEvent.ACTION_DOWN){touching=true;lastMove=0;}
+        if(!touching)return true;
+        int x=Math.max(0,Math.min(touchWidth-1,Math.round(e.getX()*touchWidth/Math.max(1,screen.getWidth()))));
+        int y=Math.max(0,Math.min(touchHeight-1,Math.round(e.getY()*touchHeight/Math.max(1,screen.getHeight()))));
+        if(action==MotionEvent.ACTION_CANCEL){x=lastX;y=lastY;}
+        if(action==MotionEvent.ACTION_DOWN)current.input.touch(0,x,y);
+        else if(action==MotionEvent.ACTION_MOVE){if(e.getEventTime()-lastMove>=16){current.input.touch(2,x,y);lastMove=e.getEventTime();}}
+        else if(action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_CANCEL || (action==MotionEvent.ACTION_POINTER_UP && e.getActionIndex()==0)){current.input.touch(1,x,y);touching=false;}
+        lastX=x;lastY=y;return true;
+    }
+    @Override public void onBackPressed(){if(controls.getVisibility()!=View.VISIBLE){controls.setVisibility(View.VISIBLE);return;}super.onBackPressed();}
     void fitVideo(){
         if(root==null || screen==null || root.getWidth()==0 || root.getHeight()==0)return;
         int w=root.getWidth(), h=root.getHeight();
@@ -123,7 +142,7 @@ public class MainActivity extends Activity {
         FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)screen.getLayoutParams();
         if(lp.width!=fw || lp.height!=fh){lp.width=fw;lp.height=fh;lp.gravity=Gravity.CENTER;screen.setLayoutParams(lp);}
     }
-    void stopSink(){Sink old=sink;sink=null;if(old!=null)old.close();if(controls!=null)controls.setVisibility(View.VISIBLE);}
+    void stopSink(){touching=false;Sink old=sink;sink=null;if(old!=null)old.close();if(controls!=null)controls.setVisibility(View.VISIBLE);}
     void stop(){auto=false;cancelPoll();stopSink();}
     @Override protected void onDestroy(){stop();if(registered)unregisterReceiver(receiver);super.onDestroy();}
 }
